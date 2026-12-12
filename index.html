@@ -5,35 +5,42 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>BareTube</title>
   <style>
-    /* Minimal functional layout + native system/manual dark/light theme */
     :root { color-scheme: light dark; }
     :root.light { color-scheme: light; }
     :root.dark { color-scheme: dark; }
     body { font-family: monospace; margin: 16px; }
-    form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    input[type="text"] { flex: 1; min-width: 240px; max-width: 500px; padding: 4px; }
-    .player-wrap { margin-top: 12px; width: 100%; max-width: 960px; aspect-ratio: 16 / 9; }
+    form, .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+    input[type="text"] { flex: 1; min-width: 220px; max-width: 460px; padding: 4px; }
+    .player-wrap { margin-top: 10px; width: 100%; max-width: 960px; aspect-ratio: 16 / 9; }
     .player-wrap.wide { max-width: 100%; }
     .player-wrap.vertical { max-width: 405px; aspect-ratio: 9 / 16; }
+    .player-wrap.cinema { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; margin: 0; z-index: 9999; background: #000; }
     .player-wrap iframe { width: 100%; height: 100%; border: 1px solid #888; }
-    #history-box { margin-top: 20px; max-width: 960px; }
-    #history-list { list-style: none; padding: 0; margin: 8px 0; }
-    #history-list li { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
-    #history-list button.play-item { text-align: left; cursor: pointer; }
+    .player-wrap.cinema iframe { border: none; }
+    .panel { margin-top: 16px; max-width: 960px; border-top: 1px solid #888; padding-top: 8px; }
+    ul { list-style: none; padding: 0; margin: 6px 0; }
+    li { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+    textarea { width: 100%; max-width: 960px; height: 110px; font-family: monospace; margin-top: 6px; }
   </style>
 </head>
 <body>
 
   <form id="yt-form">
-    <input type="text" id="yt-input" placeholder="Paste YouTube URL or 11-char ID ( / to focus )" required>
-    <button type="submit">Load</button>
+    <input type="text" id="yt-input" placeholder="Paste YouTube URL or ID ( / to focus )" required>
+    <button type="submit">Play</button>
+    <button type="button" id="queue-add-btn">+ Queue</button>
     <button type="button" id="paste-btn" title="Alt+V">Paste &amp; Play</button>
     <button type="button" id="clear-btn" title="Esc">Clear</button>
+  </form>
+
+  <div class="bar">
     <label><input type="checkbox" id="nocookie-toggle" checked> No-Cookie</label>
     <label title="Alt+L"><input type="checkbox" id="loop-toggle"> Loop</label>
     <label title="Alt+M"><input type="checkbox" id="mute-toggle"> Mute</label>
+    <label><input type="checkbox" id="cc-toggle"> CC</label>
     <label title="Alt+S"><input type="checkbox" id="vertical-toggle"> 9:16</label>
     <label title="Alt+W"><input type="checkbox" id="wide-toggle"> Wide</label>
+    <label title="Alt+C"><input type="checkbox" id="cinema-toggle"> Cinema</label>
     <label title="Alt+D"><input type="checkbox" id="dark-toggle"> Dark</label>
     <label>Speed:
       <select id="speed-select">
@@ -46,416 +53,422 @@
         <option value="2">2x</option>
       </select>
     </label>
-  </form>
+  </div>
+
+  <div class="bar">
+    <span>A-B Loop:</span>
+    <button type="button" id="set-a-btn">Set A</button>
+    <button type="button" id="set-b-btn">Set B</button>
+    <button type="button" id="clear-ab-btn">Off</button>
+    <span id="ab-status"></span>
+  </div>
 
   <p id="status"></p>
 
   <div id="player-box" class="player-wrap" hidden>
-    <div id="yt-player"></div>
+    <iframe 
+      id="yt-frame" 
+      referrerpolicy="strict-origin-when-cross-origin"
+      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" 
+      allowfullscreen>
+    </iframe>
   </div>
 
-  <div id="history-box" hidden>
+  <div id="queue-box" class="panel" hidden>
+    <strong>Up Next Queue</strong>
+    <button type="button" id="next-queue-btn">Skip Next</button>
+    <button type="button" id="clear-queue-btn">Clear Queue</button>
+    <ul id="queue-list"></ul>
+  </div>
+
+  <div class="panel">
+    <strong>Timestamp Notes</strong>
+    <button type="button" id="stamp-note-btn" title="Alt+N">Insert [MM:SS]</button>
+    <button type="button" id="export-notes-btn">Export .md</button>
+    <textarea id="notes-area" placeholder="Take notes while watching... Press Alt+N to stamp current time."></textarea>
+  </div>
+
+  <div id="history-box" class="panel" hidden>
     <strong>Recent History</strong>
+    <button type="button" id="export-hist-btn">Export JSON</button>
+    <button type="button" id="import-hist-btn">Import JSON</button>
+    <input type="file" id="import-hist-file" accept=".json" hidden>
     <button type="button" id="clear-history-btn">Clear History</button>
     <ul id="history-list"></ul>
   </div>
-
   <script>
-    const form = document.getElementById('yt-form');
-    const input = document.getElementById('yt-input');
-    const pasteBtn = document.getElementById('paste-btn');
-    const clearBtn = document.getElementById('clear-btn');
-    const nocookieToggle = document.getElementById('nocookie-toggle');
-    const loopToggle = document.getElementById('loop-toggle');
-    const muteToggle = document.getElementById('mute-toggle');
-    const verticalToggle = document.getElementById('vertical-toggle');
-    const wideToggle = document.getElementById('wide-toggle');
-    const darkToggle = document.getElementById('dark-toggle');
-    const speedSelect = document.getElementById('speed-select');
-    const status = document.getElementById('status');
-    const playerBox = document.getElementById('player-box');
-    const historyBox = document.getElementById('history-box');
-    const historyList = document.getElementById('history-list');
-    const clearHistoryBtn = document.getElementById('clear-history-btn');
+    const $ = id => document.getElementById(id);
+    const form = $('yt-form'), input = $('yt-input'), status = $('status');
+    const playerBox = $('player-box'), iframe = $('yt-frame');
+    const nocookieToggle = $('nocookie-toggle'), loopToggle = $('loop-toggle');
+    const muteToggle = $('mute-toggle'), ccToggle = $('cc-toggle');
+    const verticalToggle = $('vertical-toggle'), wideToggle = $('wide-toggle');
+    const cinemaToggle = $('cinema-toggle'), darkToggle = $('dark-toggle');
+    const speedSelect = $('speed-select'), abStatus = $('ab-status');
+    const queueBox = $('queue-box'), queueList = $('queue-list');
+    const historyBox = $('history-box'), historyList = $('history-list');
+    const notesArea = $('notes-area');
 
     const HISTORY_KEY = 'baretube-history';
+    const PROGRESS_KEY = 'baretube-progress';
     const MAX_HISTORY = 20;
-    let ytPlayer = null;
-    let ytApiReady = false;
-    let pendingLoad = null;
 
-    // Load YouTube IFrame API dynamically
-    const apiScript = document.createElement('script');
-    apiScript.src = ['https://', 'www.', 'youtube', '.com', '/iframe_api'].join('');
-    document.head.appendChild(apiScript);
-
-    window.onYouTubeIframeAPIReady = () => {
-      ytApiReady = true;
-      if (pendingLoad) {
-        renderPlayer(pendingLoad);
-        pendingLoad = null;
-      }
-    };
+    let queue = [];
+    let currentVideoId = null;
+    let currentTime = 0;
+    let duration = 0;
+    let pointA = null;
+    let pointB = null;
 
     // Theme initialization
     const savedTheme = localStorage.getItem('baretube-theme');
     const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const isDark = savedTheme ? savedTheme === 'dark' : systemDark;
-
     function applyTheme(dark) {
       document.documentElement.classList.toggle('dark', dark);
       document.documentElement.classList.toggle('light', !dark);
       darkToggle.checked = dark;
     }
-
-    applyTheme(isDark);
-
+    applyTheme(savedTheme ? savedTheme === 'dark' : systemDark);
     darkToggle.addEventListener('change', () => {
-      const dark = darkToggle.checked;
-      applyTheme(dark);
-      localStorage.setItem('baretube-theme', dark ? 'dark' : 'light');
+      applyTheme(darkToggle.checked);
+      localStorage.setItem('baretube-theme', darkToggle.checked ? 'dark' : 'light');
     });
 
     if (window.location.protocol === 'file:') {
       status.textContent = 'Notice: Running via file://. Serve over http://localhost if videos show Error 153.';
     }
 
-    function getHistory() {
-      try {
-        return JSON.parse(localStorage.getItem(HISTORY_KEY)) || [];
-      } catch {
-        return [];
-      }
+    // Native postMessage bridge to control iframe without external API scripts
+    function postYT(func, args = []) {
+      if (!iframe.contentWindow || playerBox.hidden) return;
+      iframe.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
     }
 
+    iframe.addEventListener('load', () => {
+      if (!iframe.src) return;
+      // Subscribe to player state/time events from YouTube embed
+      iframe.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1 }), '*');
+      setTimeout(() => {
+        postYT('setPlaybackRate', [parseFloat(speedSelect.value)]);
+        postYT(muteToggle.checked ? 'mute' : 'unMute');
+      }, 600);
+    });
+
+    window.addEventListener('message', (e) => {
+      if (!e.origin.includes('youtube')) return;
+      try {
+        const data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
+        if (data.event === 'infoDelivery' && data.info) {
+          if (typeof data.info.currentTime === 'number') {
+            currentTime = data.info.currentTime;
+            checkABLoop();
+            saveProgress();
+          }
+          if (typeof data.info.duration === 'number') {
+            duration = data.info.duration;
+          }
+          // Auto-advance queue when video ends (state === 0)
+          if (data.info.playerState === 0 && queue.length > 0) {
+            playNextInQueue();
+          }
+        }
+        if (data.event === 'onError') {
+          const fallbackUrl = ['https://', 'www.', 'youtube', '.com', '/watch?v=', currentVideoId].join('');
+          status.innerHTML = `Embed restricted by uploader (Error ${data.info}). <a href="${fallbackUrl}" target="_blank" rel="noopener">Open directly on YouTube</a>`;
+        }
+      } catch {}
+    });
+
+    // Resume playback progress helpers
+    function getProgressMap() {
+      try { return JSON.parse(localStorage.getItem(PROGRESS_KEY)) || {}; } catch { return {}; }
+    }
+    let lastSavedSec = 0;
+    function saveProgress() {
+      if (!currentVideoId || currentTime < 5) return;
+      if (Math.abs(currentTime - lastSavedSec) < 5) return;
+      lastSavedSec = currentTime;
+      const map = getProgressMap();
+      if (duration > 0 && currentTime / duration > 0.95) {
+        delete map[currentVideoId];
+      } else {
+        map[currentVideoId] = Math.floor(currentTime);
+      }
+      localStorage.setItem(PROGRESS_KEY, JSON.stringify(map));
+    }
+
+    // Queue management
+    function renderQueue() {
+      queueList.innerHTML = '';
+      queueBox.hidden = queue.length === 0;
+      queue.forEach((item, idx) => {
+        const li = document.createElement('li');
+        const span = document.createElement('span');
+        span.textContent = `${idx + 1}. ${item.title || item.videoId}`;
+        const playNow = document.createElement('button');
+        playNow.type = 'button';
+        playNow.textContent = 'Play';
+        playNow.onclick = () => {
+          queue.splice(idx, 1);
+          renderQueue();
+          startParsedVideo(item, true);
+        };
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.textContent = 'x';
+        del.onclick = () => { queue.splice(idx, 1); renderQueue(); };
+        li.append(span, playNow, del);
+        queueList.appendChild(li);
+      });
+    }
+
+    function playNextInQueue() {
+      if (queue.length === 0) return;
+      const nextItem = queue.shift();
+      renderQueue();
+      startParsedVideo(nextItem, true);
+    }
+    // History management + JSON Export/Import
+    function getHistory() {
+      try { return JSON.parse(localStorage.getItem(HISTORY_KEY)) || []; } catch { return []; }
+    }
     function saveHistory(items) {
       localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, MAX_HISTORY)));
       renderHistory();
     }
-
     async function fetchVideoTitle(videoId) {
       try {
         const ytBase = ['https://', 'www.', 'youtube', '.com'].join('');
         const watchUrl = `${ytBase}/watch?v=${videoId}`;
-        const oembedUrl = `${ytBase}/oembed?url=${encodeURIComponent(watchUrl)}&format=json`;
-        const res = await fetch(oembedUrl);
+        const res = await fetch(`${ytBase}/oembed?url=${encodeURIComponent(watchUrl)}&format=json`);
         if (!res.ok) return videoId;
         const data = await res.json();
         return data.title || videoId;
-      } catch {
-        return videoId;
-      }
+      } catch { return videoId; }
     }
-
     async function addToHistory(videoId, isShort) {
       const title = await fetchVideoTitle(videoId);
       const current = getHistory().filter(item => item.id !== videoId);
       current.unshift({ id: videoId, title, isShort: Boolean(isShort) });
       saveHistory(current);
     }
-
-    function removeFromHistory(videoId) {
-      saveHistory(getHistory().filter(item => item.id !== videoId));
-    }
     function renderHistory() {
       const items = getHistory();
       historyList.innerHTML = '';
-
-      if (items.length === 0) {
-        historyBox.hidden = true;
-        return;
-      }
-
-      historyBox.hidden = false;
-
+      historyBox.hidden = items.length === 0;
       items.forEach(item => {
         const li = document.createElement('li');
-
         const playBtn = document.createElement('button');
         playBtn.type = 'button';
-        playBtn.className = 'play-item';
         playBtn.textContent = `${item.isShort ? '[Short] ' : ''}${item.title} (${item.id})`;
-        playBtn.addEventListener('click', () => {
+        playBtn.onclick = () => {
           input.value = item.id;
           verticalToggle.checked = Boolean(item.isShort);
           loadFromInput(false, false);
-        });
-
+        };
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
         delBtn.textContent = 'x';
-        delBtn.title = 'Remove from history';
-        delBtn.addEventListener('click', () => removeFromHistory(item.id));
-
-        li.appendChild(playBtn);
-        li.appendChild(delBtn);
+        delBtn.onclick = () => saveHistory(getHistory().filter(i => i.id !== item.id));
+        li.append(playBtn, delBtn);
         historyList.appendChild(li);
       });
     }
 
-    clearHistoryBtn.addEventListener('click', () => {
-      localStorage.removeItem(HISTORY_KEY);
-      renderHistory();
-    });
+    $('clear-history-btn').onclick = () => { localStorage.removeItem(HISTORY_KEY); renderHistory(); };
+    $('export-hist-btn').onclick = () => {
+      const blob = new Blob([JSON.stringify(getHistory(), null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'baretube-history.json';
+      a.click();
+    };
+    $('import-hist-btn').onclick = () => $('import-hist-file').click();
+    $('import-hist-file').onchange = (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(reader.result);
+          if (Array.isArray(parsed)) saveHistory(parsed);
+        } catch { status.textContent = 'Error: Invalid JSON history file.'; }
+      };
+      reader.readAsText(file);
+    };
 
+    // URL & Timestamp Parsing
     function parseTimeToSeconds(rawTime) {
       if (!rawTime) return null;
       if (/^\d+s?$/.test(rawTime)) return parseInt(rawTime.replace('s', ''), 10);
       const match = rawTime.match(/(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/);
       if (match && (match[1] || match[2] || match[3])) {
-        return (parseInt(match[1] || 0, 10) * 3600) +
-               (parseInt(match[2] || 0, 10) * 60) +
-               parseInt(match[3] || 0, 10);
+        return (parseInt(match[1] || 0, 10) * 3600) + (parseInt(match[2] || 0, 10) * 60) + parseInt(match[3] || 0, 10);
       }
       return null;
     }
 
     function parseYouTubeInput(raw) {
       const text = raw.trim();
-      if (/^[a-zA-Z0-9_-]{11}$/.test(text)) {
-        return { videoId: text, start: null, list: null, isShort: false };
-      }
-
+      if (/^[a-zA-Z0-9_-]{11}$/.test(text)) return { videoId: text, start: null, list: null, isShort: false };
       const urlStr = /^https?:\/\//i.test(text) ? text : 'https://' + text;
-
       try {
         const url = new URL(urlStr);
         const host = url.hostname.toLowerCase();
-        let videoId = null;
-        let isShort = false;
-
+        let videoId = null, isShort = false;
         if (host === 'youtu.be' || host.endsWith('.youtu.be')) {
           videoId = url.pathname.slice(1).split('/')[0];
         } else if (host.includes('youtube.com') || host.includes('youtube-nocookie.com')) {
-          if (url.pathname === '/watch') {
-            videoId = url.searchParams.get('v');
-          } else {
-            const pathMatch = url.pathname.match(/^\/(shorts|embed|live|v|e)\/([a-zA-Z0-9_-]{11})/);
-            if (pathMatch) {
-              isShort = pathMatch[1] === 'shorts';
-              videoId = pathMatch[2];
-            }
+          if (url.pathname === '/watch') videoId = url.searchParams.get('v');
+          else {
+            const m = url.pathname.match(/^\/(shorts|embed|live|v|e)\/([a-zA-Z0-9_-]{11})/);
+            if (m) { isShort = m[1] === 'shorts'; videoId = m[2]; }
           }
         }
-
         if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return null;
-
         const hashParams = new URLSearchParams(url.hash.replace(/^#/, ''));
         const rawTime = url.searchParams.get('t') || url.searchParams.get('start') || hashParams.get('t');
-        const start = parseTimeToSeconds(rawTime);
-        const list = url.searchParams.get('list');
-
-        return { videoId, start, list, isShort };
-      } catch {
-        return null;
-      }
+        return { videoId, start: parseTimeToSeconds(rawTime), list: url.searchParams.get('list'), isShort };
+      } catch { return null; }
     }
+    function startParsedVideo(parsed, recordHistory = true) {
+      currentVideoId = parsed.videoId;
+      currentTime = 0; duration = 0; pointA = null; pointB = null; abStatus.textContent = '';
+      if (parsed.isShort) verticalToggle.checked = true;
+      updateAspectClasses();
 
-    function applyPlayerSettings() {
-      if (!ytPlayer || typeof ytPlayer.setPlaybackRate !== 'function') return;
-      const rate = parseFloat(speedSelect.value);
-      ytPlayer.setPlaybackRate(rate);
-      if (muteToggle.checked) {
-        ytPlayer.mute();
-      } else {
-        ytPlayer.unMute();
+      const protocol = 'https://', sub = 'www.';
+      const domain = nocookieToggle.checked ? ['youtube', '-nocookie', '.com'].join('') : ['youtube', '.com'].join('');
+      const embedUrl = new URL(protocol + sub + domain + ['', 'embed', parsed.videoId].join('/'));
+
+      embedUrl.searchParams.set('autoplay', '1');
+      embedUrl.searchParams.set('rel', '0');
+      embedUrl.searchParams.set('enablejsapi', '1');
+      if (window.location.origin.startsWith('http')) embedUrl.searchParams.set('origin', window.location.origin);
+      if (muteToggle.checked) embedUrl.searchParams.set('mute', '1');
+      if (ccToggle.checked) embedUrl.searchParams.set('cc_load_policy', '1');
+
+      const savedSec = getProgressMap()[parsed.videoId];
+      const startSec = parsed.start || savedSec || 0;
+      if (startSec > 0) embedUrl.searchParams.set('start', startSec);
+
+      if (parsed.list) embedUrl.searchParams.set('list', parsed.list);
+      if (loopToggle.checked && queue.length === 0) {
+        embedUrl.searchParams.set('loop', '1');
+        if (!parsed.list) embedUrl.searchParams.set('playlist', parsed.videoId);
       }
-    }
 
-    function renderPlayer(parsed) {
-      if (!ytApiReady) {
-        pendingLoad = parsed;
-        return;
-      }
-
-      if (ytPlayer) {
-        ytPlayer.destroy();
-        ytPlayer = null;
-      }
-
-      playerBox.innerHTML = '<div id="yt-player"></div>';
+      iframe.src = embedUrl.toString();
       playerBox.hidden = false;
-
-      const host = ['https://', 'www.', nocookieToggle.checked ? 'youtube-nocookie.com' : 'youtube.com'].join('');
-      const playerVars = {
-        autoplay: 1,
-        rel: 0,
-        mute: muteToggle.checked ? 1 : 0
-      };
-
-      if (parsed.start && parsed.start > 0) playerVars.start = parsed.start;
-      if (parsed.list) {
-        playerVars.listType = 'playlist';
-        playerVars.list = parsed.list;
-      }
-      if (loopToggle.checked) {
-        playerVars.loop = 1;
-        if (!parsed.list) playerVars.playlist = parsed.videoId;
-      }
-
-      ytPlayer = new YT.Player('yt-player', {
-        host: host,
-        videoId: parsed.videoId,
-        playerVars: playerVars,
-        events: {
-          onReady: (e) => {
-            e.target.setPlaybackRate(parseFloat(speedSelect.value));
-            if (muteToggle.checked) e.target.mute();
-          },
-          onStateChange: (e) => {
-            if (e.data === YT.PlayerState.PLAYING) {
-              e.target.setPlaybackRate(parseFloat(speedSelect.value));
-            }
-          }
-        }
-      });
-
-      status.textContent = `Playing: ${parsed.videoId} (${speedSelect.value}x${muteToggle.checked ? ', muted' : ''})`;
-    }
-
-    function updateAspectClasses() {
-      playerBox.classList.toggle('vertical', verticalToggle.checked);
-      playerBox.classList.toggle('wide', wideToggle.checked && !verticalToggle.checked);
+      status.textContent = `Loaded: ${parsed.videoId}${startSec > 0 ? ` (at ${formatTime(startSec)})` : ''}`;
+      window.history.replaceState(null, '', `#v=${parsed.videoId}`);
+      if (recordHistory) addToHistory(parsed.videoId, verticalToggle.checked);
     }
 
     function loadFromInput(autoDetectShort = true, recordHistory = true) {
       const parsed = parseYouTubeInput(input.value);
-
-      if (!parsed) {
-        status.textContent = 'Error: Invalid YouTube URL or Video ID.';
-        playerBox.hidden = true;
-        if (ytPlayer) {
-          ytPlayer.destroy();
-          ytPlayer = null;
-        }
-        return;
-      }
-
-      if (autoDetectShort && parsed.isShort) {
-        verticalToggle.checked = true;
-      }
-      updateAspectClasses();
-
-      renderPlayer(parsed);
-      window.history.replaceState(null, '', `#v=${parsed.videoId}`);
-
-      if (recordHistory) {
-        addToHistory(parsed.videoId, verticalToggle.checked);
-      }
+      if (!parsed) { status.textContent = 'Error: Invalid YouTube URL or ID.'; return; }
+      if (!autoDetectShort) parsed.isShort = verticalToggle.checked;
+      startParsedVideo(parsed, recordHistory);
     }
 
-    function clearPlayer() {
-      input.value = '';
-      status.textContent = '';
-      if (ytPlayer) {
-        ytPlayer.destroy();
-        ytPlayer = null;
+    // A-B Loop & Notes helpers
+    function formatTime(sec) {
+      const s = Math.floor(sec || 0);
+      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), rem = s % 60;
+      return (h > 0 ? `${h}:` : '') + `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+    }
+    function checkABLoop() {
+      if (pointA !== null && pointB !== null && pointB > pointA && currentTime >= pointB) {
+        postYT('seekTo', [pointA, true]);
       }
-      playerBox.innerHTML = '<div id="yt-player"></div>';
-      playerBox.hidden = true;
-      verticalToggle.checked = false;
-      wideToggle.checked = false;
+    }
+    $('set-a-btn').onclick = () => { pointA = Math.floor(currentTime); abStatus.textContent = `A: ${formatTime(pointA)} -> B: ${pointB !== null ? formatTime(pointB) : '--'}`; };
+    $('set-b-btn').onclick = () => { pointB = Math.floor(currentTime); abStatus.textContent = `A: ${pointA !== null ? formatTime(pointA) : '--'} -> B: ${formatTime(pointB)}`; };
+    $('clear-ab-btn').onclick = () => { pointA = null; pointB = null; abStatus.textContent = ''; };
+
+    $('stamp-note-btn').onclick = () => {
+      const stamp = `[${formatTime(currentTime)}] `;
+      notesArea.value += (notesArea.value && !notesArea.value.endsWith('\n') ? '\n' : '') + stamp;
+      notesArea.focus();
+    };
+    $('export-notes-btn').onclick = () => {
+      const header = `# Notes for ${currentVideoId || 'YouTube Video'}\n\n`;
+      const blob = new Blob([header + notesArea.value], { type: 'text/markdown' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `notes-${currentVideoId || 'video'}.md`;
+      a.click();
+    };
+
+    // UI & Shortcut Bindings
+    function updateAspectClasses() {
+      playerBox.classList.toggle('vertical', verticalToggle.checked);
+      playerBox.classList.toggle('wide', wideToggle.checked && !verticalToggle.checked);
+      playerBox.classList.toggle('cinema', cinemaToggle.checked);
+    }
+    function clearPlayer() {
+      input.value = ''; status.textContent = ''; iframe.src = ''; playerBox.hidden = true;
+      currentVideoId = null; verticalToggle.checked = false; wideToggle.checked = false; cinemaToggle.checked = false;
       updateAspectClasses();
       window.history.replaceState(null, '', window.location.pathname);
       input.focus();
     }
 
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      loadFromInput(true, true);
-    });
-
-    pasteBtn.addEventListener('click', async () => {
+    form.onsubmit = (e) => { e.preventDefault(); loadFromInput(true, true); };
+    $('queue-add-btn').onclick = async () => {
+      const parsed = parseYouTubeInput(input.value);
+      if (!parsed) { status.textContent = 'Error: Invalid URL for queue.'; return; }
+      parsed.title = await fetchVideoTitle(parsed.videoId);
+      queue.push(parsed);
+      renderQueue();
+      input.value = '';
+      if (playerBox.hidden) playNextInQueue();
+    };
+    $('next-queue-btn').onclick = playNextInQueue;
+    $('clear-queue-btn').onclick = () => { queue = []; renderQueue(); };
+    $('paste-btn').onclick = async () => {
       try {
-        const clipText = await navigator.clipboard.readText();
-        if (clipText) {
-          input.value = clipText.trim();
-          loadFromInput(true, true);
-        }
-      } catch {
-        status.textContent = 'Clipboard permission blocked by browser. Paste manually into the box.';
-        input.focus();
-      }
-    });
+        const clip = await navigator.clipboard.readText();
+        if (clip) { input.value = clip.trim(); loadFromInput(true, true); }
+      } catch { status.textContent = 'Clipboard blocked. Paste manually.'; input.focus(); }
+    };
+    $('clear-btn').onclick = clearPlayer;
 
-    [nocookieToggle, loopToggle].forEach(el => {
-      el.addEventListener('change', () => {
-        if (!playerBox.hidden && input.value.trim()) loadFromInput(false, false);
-      });
-    });
+    [nocookieToggle, loopToggle, ccToggle].forEach(el => el.onchange = () => { if (!playerBox.hidden && currentVideoId) loadFromInput(false, false); });
+    muteToggle.onchange = () => postYT(muteToggle.checked ? 'mute' : 'unMute');
+    speedSelect.onchange = () => postYT('setPlaybackRate', [parseFloat(speedSelect.value)]);
+    [verticalToggle, wideToggle, cinemaToggle].forEach(el => el.onchange = updateAspectClasses);
 
-    [muteToggle, speedSelect].forEach(el => {
-      el.addEventListener('change', () => {
-        applyPlayerSettings();
-        if (!playerBox.hidden && input.value.trim()) {
-          const parsed = parseYouTubeInput(input.value);
-          if (parsed) {
-            status.textContent = `Playing: ${parsed.videoId} (${speedSelect.value}x${muteToggle.checked ? ', muted' : ''})`;
-          }
-        }
-      });
-    });
-
-    verticalToggle.addEventListener('change', updateAspectClasses);
-    wideToggle.addEventListener('change', updateAspectClasses);
-    clearBtn.addEventListener('click', clearPlayer);
-
-    // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
-      const isTyping = document.activeElement === input;
-
+      const isTyping = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
       if (e.key === 'Escape') {
         e.preventDefault();
-        clearPlayer();
+        if (cinemaToggle.checked) { cinemaToggle.checked = false; updateAspectClasses(); }
+        else clearPlayer();
         return;
       }
-
-      if (e.key === '/' && !isTyping) {
-        e.preventDefault();
-        input.focus();
-        input.select();
-        return;
-      }
-
+      if (e.key === '/' && !isTyping) { e.preventDefault(); input.focus(); input.select(); return; }
       if (e.altKey) {
-        const key = e.key.toLowerCase();
-        if (key === 'v') {
-          e.preventDefault();
-          pasteBtn.click();
-        } else if (key === 'l') {
-          e.preventDefault();
-          loopToggle.checked = !loopToggle.checked;
-          loopToggle.dispatchEvent(new Event('change'));
-        } else if (key === 'm') {
-          e.preventDefault();
-          muteToggle.checked = !muteToggle.checked;
-          muteToggle.dispatchEvent(new Event('change'));
-        } else if (key === 's') {
-          e.preventDefault();
-          verticalToggle.checked = !verticalToggle.checked;
-          verticalToggle.dispatchEvent(new Event('change'));
-        } else if (key === 'w') {
-          e.preventDefault();
-          wideToggle.checked = !wideToggle.checked;
-          wideToggle.dispatchEvent(new Event('change'));
-        } else if (key === 'd') {
-          e.preventDefault();
-          darkToggle.checked = !darkToggle.checked;
-          darkToggle.dispatchEvent(new Event('change'));
-        }
+        const k = e.key.toLowerCase();
+        if (k === 'v') { e.preventDefault(); $('paste-btn').click(); }
+        else if (k === 'l') { e.preventDefault(); loopToggle.click(); }
+        else if (k === 'm') { e.preventDefault(); muteToggle.click(); }
+        else if (k === 's') { e.preventDefault(); verticalToggle.click(); }
+        else if (k === 'w') { e.preventDefault(); wideToggle.click(); }
+        else if (k === 'c') { e.preventDefault(); cinemaToggle.click(); }
+        else if (k === 'd') { e.preventDefault(); darkToggle.click(); }
+        else if (k === 'n') { e.preventDefault(); $('stamp-note-btn').click(); }
       }
     });
 
     window.addEventListener('DOMContentLoaded', () => {
       renderHistory();
-      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-      const savedId = hashParams.get('v');
-      if (savedId) {
-        input.value = savedId;
-        loadFromInput(false, false);
-      }
+      const q = new URLSearchParams(window.location.search);
+      const h = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      const rawParam = q.get('url') || q.get('v') || h.get('v');
+      if (rawParam) { input.value = rawParam; loadFromInput(true, false); }
     });
   </script>
-
 </body>
 </html>
