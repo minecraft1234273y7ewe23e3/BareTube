@@ -3,26 +3,34 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>YT Player</title>
+  <title>BareTube</title>
+  <style>
+    /* Minimal functional layout only */
+    body { font-family: monospace; margin: 16px; }
+    form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    input[type="text"] { flex: 1; min-width: 240px; max-width: 500px; padding: 4px; }
+    .player-wrap { margin-top: 12px; width: 100%; max-width: 960px; aspect-ratio: 16 / 9; }
+    .player-wrap.vertical { max-width: 405px; aspect-ratio: 9 / 16; }
+    iframe { width: 100%; height: 100%; border: 1px solid #888; }
+  </style>
 </head>
 <body>
 
   <form id="yt-form">
-    <input type="text" id="yt-input" placeholder="Paste YouTube URL or 11-char Video ID" size="45" required>
+    <input type="text" id="yt-input" placeholder="Paste YouTube URL or 11-char ID" required>
     <button type="submit">Load</button>
+    <button type="button" id="paste-btn">Paste &amp; Play</button>
     <button type="button" id="clear-btn">Clear</button>
-    <label>
-      <input type="checkbox" id="nocookie-toggle" checked> Privacy mode
-    </label>
+    <label><input type="checkbox" id="nocookie-toggle" checked> No-Cookie</label>
+    <label><input type="checkbox" id="loop-toggle"> Loop</label>
+    <label><input type="checkbox" id="vertical-toggle"> 9:16</label>
   </form>
 
   <p id="status"></p>
 
-  <div id="player-box" hidden>
+  <div id="player-box" class="player-wrap" hidden>
     <iframe 
       id="yt-frame" 
-      width="854" 
-      height="480" 
       referrerpolicy="strict-origin-when-cross-origin"
       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" 
       allowfullscreen>
@@ -32,49 +40,44 @@
   <script>
     const form = document.getElementById('yt-form');
     const input = document.getElementById('yt-input');
+    const pasteBtn = document.getElementById('paste-btn');
     const clearBtn = document.getElementById('clear-btn');
     const nocookieToggle = document.getElementById('nocookie-toggle');
+    const loopToggle = document.getElementById('loop-toggle');
+    const verticalToggle = document.getElementById('vertical-toggle');
     const status = document.getElementById('status');
     const playerBox = document.getElementById('player-box');
     const iframe = document.getElementById('yt-frame');
 
-    // Warn immediately if opened via file:// protocol, which YouTube blocks for many videos
     if (window.location.protocol === 'file:') {
-      status.textContent = 'Notice: Running via file://. If a video fails with Error 153, serve this folder over http://localhost.';
+      status.textContent = 'Notice: Running via file://. Serve over http://localhost if videos show Error 153.';
     }
 
     function parseTimeToSeconds(rawTime) {
       if (!rawTime) return null;
-      // Handles plain seconds (e.g., "90" or "90s")
-      if (/^\d+s?$/.test(rawTime)) {
-        return parseInt(rawTime.replace('s', ''), 10);
-      }
-      // Handles compound formats (e.g., "1h2m30s", "2m15s")
+      if (/^\d+s?$/.test(rawTime)) return parseInt(rawTime.replace('s', ''), 10);
       const match = rawTime.match(/(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/);
       if (match && (match[1] || match[2] || match[3])) {
-        const hours = parseInt(match[1] || 0, 10);
-        const minutes = parseInt(match[2] || 0, 10);
-        const seconds = parseInt(match[3] || 0, 10);
-        return (hours * 3600) + (minutes * 60) + seconds;
+        return (parseInt(match[1] || 0, 10) * 3600) +
+               (parseInt(match[2] || 0, 10) * 60) +
+               parseInt(match[3] || 0, 10);
       }
       return null;
     }
 
     function parseYouTubeInput(raw) {
       const text = raw.trim();
-      
-      // 1. Direct 11-character Video ID
       if (/^[a-zA-Z0-9_-]{11}$/.test(text)) {
-        return { videoId: text, start: null, list: null };
+        return { videoId: text, start: null, list: null, isShort: false };
       }
 
-      // 2. Ensure protocol exists so URL() doesn't throw on "https://youtube.com..." or "youtu.be/..."
       const urlStr = /^https?:\/\//i.test(text) ? text : 'https://' + text;
 
       try {
         const url = new URL(urlStr);
         const host = url.hostname.toLowerCase();
         let videoId = null;
+        let isShort = false;
 
         if (host === 'youtu.be' || host.endsWith('.youtu.be')) {
           videoId = url.pathname.slice(1).split('/')[0];
@@ -82,33 +85,28 @@
           if (url.pathname === '/watch') {
             videoId = url.searchParams.get('v');
           } else {
-            // Handles /shorts/ID, /embed/ID, /live/ID, /v/ID, /e/ID
-            const pathMatch = url.pathname.match(/^\/(?:shorts|embed|live|v|e)\/([a-zA-Z0-9_-]{11})/);
+            const pathMatch = url.pathname.match(/^\/(shorts|embed|live|v|e)\/([a-zA-Z0-9_-]{11})/);
             if (pathMatch) {
-              videoId = pathMatch[1];
+              isShort = pathMatch[1] === 'shorts';
+              videoId = pathMatch[2];
             }
           }
         }
 
-        // Strict 11-char ID validation
-        if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
-          return null;
-        }
+        if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return null;
 
-        // Check query params first, then URL hash (#t=1m20s) for timestamps
         const hashParams = new URLSearchParams(url.hash.replace(/^#/, ''));
         const rawTime = url.searchParams.get('t') || url.searchParams.get('start') || hashParams.get('t');
         const start = parseTimeToSeconds(rawTime);
         const list = url.searchParams.get('list');
 
-        return { videoId, start, list };
-      } catch (e) {
+        return { videoId, start, list, isShort };
+      } catch {
         return null;
       }
     }
 
     function buildEmbedUrl(parsed) {
-      // Assembled in parts to prevent markdown/chat formatters from rewriting domains or paths
       const protocol = 'https://';
       const sub = 'www.';
       const domain = nocookieToggle.checked ? ['youtube', '-nocookie', '.com'].join('') : ['youtube', '.com'].join('');
@@ -124,12 +122,18 @@
       if (parsed.list) {
         embedUrl.searchParams.set('list', parsed.list);
       }
+      if (loopToggle.checked) {
+        embedUrl.searchParams.set('loop', '1');
+        // YouTube requires playlist=VIDEO_ID for single-video looping to work
+        if (!parsed.list) {
+          embedUrl.searchParams.set('playlist', parsed.videoId);
+        }
+      }
 
       return embedUrl.toString();
     }
 
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
+    function loadFromInput(autoDetectShort = true) {
       const parsed = parseYouTubeInput(input.value);
 
       if (!parsed) {
@@ -139,17 +143,48 @@
         return;
       }
 
+      // Automatically switch to 9:16 if a /shorts/ link was pasted
+      if (autoDetectShort && parsed.isShort) {
+        verticalToggle.checked = true;
+      }
+      playerBox.classList.toggle('vertical', verticalToggle.checked);
+
       const finalUrl = buildEmbedUrl(parsed);
       status.textContent = `Loaded: ${finalUrl}`;
       iframe.src = finalUrl;
       playerBox.hidden = false;
+
+      // Update URL hash so the page can be bookmarked or refreshed
+      window.history.replaceState(null, '', `#v=${parsed.videoId}`);
+    }
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      loadFromInput(true);
     });
 
-    // Reload immediately if user toggles Privacy Mode while a video is loaded
-    nocookieToggle.addEventListener('change', () => {
-      if (!playerBox.hidden && input.value.trim()) {
-        form.dispatchEvent(new Event('submit'));
+    pasteBtn.addEventListener('click', async () => {
+      try {
+        const clipText = await navigator.clipboard.readText();
+        if (clipText) {
+          input.value = clipText.trim();
+          loadFromInput(true);
+        }
+      } catch {
+        status.textContent = 'Clipboard permission blocked by browser. Paste manually into the box.';
+        input.focus();
       }
+    });
+
+    // Live updates when toggles change
+    [nocookieToggle, loopToggle].forEach(el => {
+      el.addEventListener('change', () => {
+        if (!playerBox.hidden && input.value.trim()) loadFromInput(false);
+      });
+    });
+
+    verticalToggle.addEventListener('change', () => {
+      playerBox.classList.toggle('vertical', verticalToggle.checked);
     });
 
     clearBtn.addEventListener('click', () => {
@@ -157,7 +192,20 @@
       status.textContent = '';
       iframe.src = '';
       playerBox.hidden = true;
+      verticalToggle.checked = false;
+      playerBox.classList.remove('vertical');
+      window.history.replaceState(null, '', window.location.pathname);
       input.focus();
+    });
+
+    // Auto-load video if opened with #v=VIDEO_ID in the URL
+    window.addEventListener('DOMContentLoaded', () => {
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      const savedId = hashParams.get('v');
+      if (savedId) {
+        input.value = savedId;
+        loadFromInput(false);
+      }
     });
   </script>
 
