@@ -20,14 +20,14 @@
 <body>
 
   <form id="yt-form">
-    <input type="text" id="yt-input" placeholder="Paste YouTube URL or 11-char ID" required>
+    <input type="text" id="yt-input" placeholder="Paste YouTube URL or 11-char ID ( / to focus )" required>
     <button type="submit">Load</button>
-    <button type="button" id="paste-btn">Paste &amp; Play</button>
-    <button type="button" id="clear-btn">Clear</button>
+    <button type="button" id="paste-btn" title="Alt+V">Paste &amp; Play</button>
+    <button type="button" id="clear-btn" title="Esc">Clear</button>
     <label><input type="checkbox" id="nocookie-toggle" checked> No-Cookie</label>
-    <label><input type="checkbox" id="loop-toggle"> Loop</label>
-    <label><input type="checkbox" id="vertical-toggle"> 9:16</label>
-    <label><input type="checkbox" id="dark-toggle"> Dark</label>
+    <label title="Alt+L"><input type="checkbox" id="loop-toggle"> Loop</label>
+    <label title="Alt+S"><input type="checkbox" id="vertical-toggle"> 9:16</label>
+    <label title="Alt+D"><input type="checkbox" id="dark-toggle"> Dark</label>
   </form>
 
   <p id="status"></p>
@@ -179,6 +179,17 @@
       window.history.replaceState(null, '', `#v=${parsed.videoId}`);
     }
 
+    function clearPlayer() {
+      input.value = '';
+      status.textContent = '';
+      iframe.src = '';
+      playerBox.hidden = true;
+      verticalToggle.checked = false;
+      playerBox.classList.remove('vertical');
+      window.history.replaceState(null, '', window.location.pathname);
+      input.focus();
+    }
+
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       loadFromInput(true);
@@ -207,15 +218,44 @@
       playerBox.classList.toggle('vertical', verticalToggle.checked);
     });
 
-    clearBtn.addEventListener('click', () => {
-      input.value = '';
-      status.textContent = '';
-      iframe.src = '';
-      playerBox.hidden = true;
-      verticalToggle.checked = false;
-      playerBox.classList.remove('vertical');
-      window.history.replaceState(null, '', window.location.pathname);
-      input.focus();
+    clearBtn.addEventListener('click', clearPlayer);
+
+    // Keyboard shortcuts
+    document.addEventListener('keydown', (e) => {
+      const isTyping = document.activeElement === input;
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        clearPlayer();
+        return;
+      }
+
+      if (e.key === '/' && !isTyping) {
+        e.preventDefault();
+        input.focus();
+        input.select();
+        return;
+      }
+
+      if (e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'v') {
+          e.preventDefault();
+          pasteBtn.click();
+        } else if (key === 'l') {
+          e.preventDefault();
+          loopToggle.checked = !loopToggle.checked;
+          loopToggle.dispatchEvent(new Event('change'));
+        } else if (key === 's') {
+          e.preventDefault();
+          verticalToggle.checked = !verticalToggle.checked;
+          verticalToggle.dispatchEvent(new Event('change'));
+        } else if (key === 'd') {
+          e.preventDefault();
+          darkToggle.checked = !darkToggle.checked;
+          darkToggle.dispatchEvent(new Event('change'));
+        }
+      }
     });
 
     window.addEventListener('DOMContentLoaded', () => {
