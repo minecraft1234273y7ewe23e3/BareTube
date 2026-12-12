@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>YT Player</title>
+</head>
+<body>
+
+  <form id="yt-form">
+    <input type="text" id="yt-input" placeholder="Paste YouTube URL or 11-char Video ID" size="45" required>
+    <button type="submit">Load</button>
+    <button type="button" id="clear-btn">Clear</button>
+    <label>
+      <input type="checkbox" id="nocookie-toggle" checked> Privacy mode
+    </label>
+  </form>
+
+  <p id="status"></p>
+
+  <div id="player-box" hidden>
+    <iframe 
+      id="yt-frame" 
+      width="854" 
+      height="480" 
+      referrerpolicy="strict-origin-when-cross-origin"
+      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" 
+      allowfullscreen>
+    </iframe>
+  </div>
+
+  <script>
+    const form = document.getElementById('yt-form');
+    const input = document.getElementById('yt-input');
+    const clearBtn = document.getElementById('clear-btn');
+    const nocookieToggle = document.getElementById('nocookie-toggle');
+    const status = document.getElementById('status');
+    const playerBox = document.getElementById('player-box');
+    const iframe = document.getElementById('yt-frame');
+
+    // Warn immediately if opened via file:// protocol, which YouTube blocks for many videos
+    if (window.location.protocol === 'file:') {
+      status.textContent = 'Notice: Running via file://. If a video fails with Error 153, serve this folder over http://localhost.';
+    }
+
+    function parseTimeToSeconds(rawTime) {
+      if (!rawTime) return null;
+      // Handles plain seconds (e.g., "90" or "90s")
+      if (/^\d+s?$/.test(rawTime)) {
+        return parseInt(rawTime.replace('s', ''), 10);
+      }
+      // Handles compound formats (e.g., "1h2m30s", "2m15s")
+      const match = rawTime.match(/(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/);
+      if (match && (match[1] || match[2] || match[3])) {
+        const hours = parseInt(match[1] || 0, 10);
+        const minutes = parseInt(match[2] || 0, 10);
+        const seconds = parseInt(match[3] || 0, 10);
+        return (hours * 3600) + (minutes * 60) + seconds;
+      }
+      return null;
+    }
+
+    function parseYouTubeInput(raw) {
+      const text = raw.trim();
+      
+      // 1. Direct 11-character Video ID
+      if (/^[a-zA-Z0-9_-]{11}$/.test(text)) {
+        return { videoId: text, start: null, list: null };
+      }
+
+      // 2. Ensure protocol exists so URL() doesn't throw on "https://youtube.com..." or "youtu.be/..."
+      const urlStr = /^https?:\/\//i.test(text) ? text : 'https://' + text;
+
+      try {
+        const url = new URL(urlStr);
+        const host = url.hostname.toLowerCase();
+        let videoId = null;
+
+        if (host === 'youtu.be' || host.endsWith('.youtu.be')) {
+          videoId = url.pathname.slice(1).split('/')[0];
+        } else if (host.includes('youtube.com') || host.includes('youtube-nocookie.com')) {
+          if (url.pathname === '/watch') {
+            videoId = url.searchParams.get('v');
+          } else {
+            // Handles /shorts/ID, /embed/ID, /live/ID, /v/ID, /e/ID
+            const pathMatch = url.pathname.match(/^\/(?:shorts|embed|live|v|e)\/([a-zA-Z0-9_-]{11})/);
+            if (pathMatch) {
+              videoId = pathMatch[1];
+            }
+          }
+        }
+
+        // Strict 11-char ID validation
+        if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
+          return null;
+        }
+
+        // Check query params first, then URL hash (#t=1m20s) for timestamps
+        const hashParams = new URLSearchParams(url.hash.replace(/^#/, ''));
+        const rawTime = url.searchParams.get('t') || url.searchParams.get('start') || hashParams.get('t');
+        const start = parseTimeToSeconds(rawTime);
+        const list = url.searchParams.get('list');
+
+        return { videoId, start, list };
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function buildEmbedUrl(parsed) {
+      // Assembled in parts to prevent markdown/chat formatters from rewriting domains or paths
+      const protocol = 'https://';
+      const sub = 'www.';
+      const domain = nocookieToggle.checked ? ['youtube', '-nocookie', '.com'].join('') : ['youtube', '.com'].join('');
+      const path = ['', 'embed', parsed.videoId].join('/');
+
+      const embedUrl = new URL(protocol + sub + domain + path);
+      embedUrl.searchParams.set('autoplay', '1');
+      embedUrl.searchParams.set('rel', '0');
+
+      if (parsed.start && parsed.start > 0) {
+        embedUrl.searchParams.set('start', parsed.start);
+      }
+      if (parsed.list) {
+        embedUrl.searchParams.set('list', parsed.list);
+      }
+
+      return embedUrl.toString();
+    }
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const parsed = parseYouTubeInput(input.value);
+
+      if (!parsed) {
+        status.textContent = 'Error: Invalid YouTube URL or Video ID.';
+        playerBox.hidden = true;
+        iframe.src = '';
+        return;
+      }
+
+      const finalUrl = buildEmbedUrl(parsed);
+      status.textContent = `Loaded: ${finalUrl}`;
+      iframe.src = finalUrl;
+      playerBox.hidden = false;
+    });
+
+    // Reload immediately if user toggles Privacy Mode while a video is loaded
+    nocookieToggle.addEventListener('change', () => {
+      if (!playerBox.hidden && input.value.trim()) {
+        form.dispatchEvent(new Event('submit'));
+      }
+    });
+
+    clearBtn.addEventListener('click', () => {
+      input.value = '';
+      status.textContent = '';
+      iframe.src = '';
+      playerBox.hidden = true;
+      input.focus();
+    });
+  </script>
+
+</body>
+</html>
