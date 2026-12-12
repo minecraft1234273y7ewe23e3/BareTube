@@ -15,6 +15,10 @@
     .player-wrap { margin-top: 12px; width: 100%; max-width: 960px; aspect-ratio: 16 / 9; }
     .player-wrap.vertical { max-width: 405px; aspect-ratio: 9 / 16; }
     iframe { width: 100%; height: 100%; border: 1px solid #888; }
+    #history-box { margin-top: 20px; max-width: 960px; }
+    #history-list { list-style: none; padding: 0; margin: 8px 0; }
+    #history-list li { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+    #history-list button.play-item { text-align: left; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -41,6 +45,12 @@
     </iframe>
   </div>
 
+  <div id="history-box" hidden>
+    <strong>Recent History</strong>
+    <button type="button" id="clear-history-btn">Clear History</button>
+    <ul id="history-list"></ul>
+  </div>
+
   <script>
     const form = document.getElementById('yt-form');
     const input = document.getElementById('yt-input');
@@ -53,6 +63,12 @@
     const status = document.getElementById('status');
     const playerBox = document.getElementById('player-box');
     const iframe = document.getElementById('yt-frame');
+    const historyBox = document.getElementById('history-box');
+    const historyList = document.getElementById('history-list');
+    const clearHistoryBtn = document.getElementById('clear-history-btn');
+
+    const HISTORY_KEY = 'baretube-history';
+    const MAX_HISTORY = 20;
 
     // Initialize theme from localStorage or fall back to OS preference
     const savedTheme = localStorage.getItem('baretube-theme');
@@ -76,6 +92,85 @@
     if (window.location.protocol === 'file:') {
       status.textContent = 'Notice: Running via file://. Serve over http://localhost if videos show Error 153.';
     }
+
+    function getHistory() {
+      try {
+        return JSON.parse(localStorage.getItem(HISTORY_KEY)) || [];
+      } catch {
+        return [];
+      }
+    }
+
+    function saveHistory(items) {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, MAX_HISTORY)));
+      renderHistory();
+    }
+
+    async function fetchVideoTitle(videoId) {
+      try {
+        const ytBase = ['https://', 'www.', 'youtube', '.com'].join('');
+        const watchUrl = `${ytBase}/watch?v=${videoId}`;
+        const oembedUrl = `${ytBase}/oembed?url=${encodeURIComponent(watchUrl)}&format=json`;
+        const res = await fetch(oembedUrl);
+        if (!res.ok) return videoId;
+        const data = await res.json();
+        return data.title || videoId;
+      } catch {
+        return videoId;
+      }
+    }
+
+    async function addToHistory(videoId, isShort) {
+      const title = await fetchVideoTitle(videoId);
+      const current = getHistory().filter(item => item.id !== videoId);
+      current.unshift({ id: videoId, title, isShort: Boolean(isShort) });
+      saveHistory(current);
+    }
+
+    function removeFromHistory(videoId) {
+      const updated = getHistory().filter(item => item.id !== videoId);
+      saveHistory(updated);
+    }
+    function renderHistory() {
+      const items = getHistory();
+      historyList.innerHTML = '';
+
+      if (items.length === 0) {
+        historyBox.hidden = true;
+        return;
+      }
+
+      historyBox.hidden = false;
+
+      items.forEach(item => {
+        const li = document.createElement('li');
+
+        const playBtn = document.createElement('button');
+        playBtn.type = 'button';
+        playBtn.className = 'play-item';
+        playBtn.textContent = `${item.isShort ? '[Short] ' : ''}${item.title} (${item.id})`;
+        playBtn.addEventListener('click', () => {
+          input.value = item.id;
+          verticalToggle.checked = Boolean(item.isShort);
+          loadFromInput(false, false);
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.textContent = 'x';
+        delBtn.title = 'Remove from history';
+        delBtn.addEventListener('click', () => removeFromHistory(item.id));
+
+        li.appendChild(playBtn);
+        li.appendChild(delBtn);
+        historyList.appendChild(li);
+      });
+    }
+
+    clearHistoryBtn.addEventListener('click', () => {
+      localStorage.removeItem(HISTORY_KEY);
+      renderHistory();
+    });
 
     function parseTimeToSeconds(rawTime) {
       if (!rawTime) return null;
@@ -156,7 +251,7 @@
       return embedUrl.toString();
     }
 
-    function loadFromInput(autoDetectShort = true) {
+    function loadFromInput(autoDetectShort = true, recordHistory = true) {
       const parsed = parseYouTubeInput(input.value);
 
       if (!parsed) {
@@ -177,6 +272,10 @@
       playerBox.hidden = false;
 
       window.history.replaceState(null, '', `#v=${parsed.videoId}`);
+
+      if (recordHistory) {
+        addToHistory(parsed.videoId, verticalToggle.checked);
+      }
     }
 
     function clearPlayer() {
@@ -192,7 +291,7 @@
 
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      loadFromInput(true);
+      loadFromInput(true, true);
     });
 
     pasteBtn.addEventListener('click', async () => {
@@ -200,7 +299,7 @@
         const clipText = await navigator.clipboard.readText();
         if (clipText) {
           input.value = clipText.trim();
-          loadFromInput(true);
+          loadFromInput(true, true);
         }
       } catch {
         status.textContent = 'Clipboard permission blocked by browser. Paste manually into the box.';
@@ -210,7 +309,7 @@
 
     [nocookieToggle, loopToggle].forEach(el => {
       el.addEventListener('change', () => {
-        if (!playerBox.hidden && input.value.trim()) loadFromInput(false);
+        if (!playerBox.hidden && input.value.trim()) loadFromInput(false, false);
       });
     });
 
@@ -259,11 +358,12 @@
     });
 
     window.addEventListener('DOMContentLoaded', () => {
+      renderHistory();
       const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
       const savedId = hashParams.get('v');
       if (savedId) {
         input.value = savedId;
-        loadFromInput(false);
+        loadFromInput(false, false);
       }
     });
   </script>
