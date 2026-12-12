@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>BareTube</title>
   <style>
-    /* Minimal functional layout only */
+    /* Minimal functional layout + native system dark/light theme */
+    :root { color-scheme: light dark; }
     body { font-family: monospace; margin: 16px; }
     form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     input[type="text"] { flex: 1; min-width: 240px; max-width: 500px; padding: 4px; }
@@ -124,7 +125,6 @@
       }
       if (loopToggle.checked) {
         embedUrl.searchParams.set('loop', '1');
-        // YouTube requires playlist=VIDEO_ID for single-video looping to work
         if (!parsed.list) {
           embedUrl.searchParams.set('playlist', parsed.videoId);
         }
@@ -143,7 +143,6 @@
         return;
       }
 
-      // Automatically switch to 9:16 if a /shorts/ link was pasted
       if (autoDetectShort && parsed.isShort) {
         verticalToggle.checked = true;
       }
@@ -154,7 +153,6 @@
       iframe.src = finalUrl;
       playerBox.hidden = false;
 
-      // Update URL hash so the page can be bookmarked or refreshed
       window.history.replaceState(null, '', `#v=${parsed.videoId}`);
     }
 
@@ -176,7 +174,6 @@
       }
     });
 
-    // Live updates when toggles change
     [nocookieToggle, loopToggle].forEach(el => {
       el.addEventListener('change', () => {
         if (!playerBox.hidden && input.value.trim()) loadFromInput(false);
@@ -198,7 +195,6 @@
       input.focus();
     });
 
-    // Auto-load video if opened with #v=VIDEO_ID in the URL
     window.addEventListener('DOMContentLoaded', () => {
       const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
       const savedId = hashParams.get('v');
