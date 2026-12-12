@@ -5,8 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>BareTube</title>
   <style>
-    /* Minimal functional layout + native system dark/light theme */
+    /* Minimal functional layout + native system/manual dark/light theme */
     :root { color-scheme: light dark; }
+    :root.light { color-scheme: light; }
+    :root.dark { color-scheme: dark; }
     body { font-family: monospace; margin: 16px; }
     form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     input[type="text"] { flex: 1; min-width: 240px; max-width: 500px; padding: 4px; }
@@ -25,6 +27,7 @@
     <label><input type="checkbox" id="nocookie-toggle" checked> No-Cookie</label>
     <label><input type="checkbox" id="loop-toggle"> Loop</label>
     <label><input type="checkbox" id="vertical-toggle"> 9:16</label>
+    <label><input type="checkbox" id="dark-toggle"> Dark</label>
   </form>
 
   <p id="status"></p>
@@ -46,9 +49,29 @@
     const nocookieToggle = document.getElementById('nocookie-toggle');
     const loopToggle = document.getElementById('loop-toggle');
     const verticalToggle = document.getElementById('vertical-toggle');
+    const darkToggle = document.getElementById('dark-toggle');
     const status = document.getElementById('status');
     const playerBox = document.getElementById('player-box');
     const iframe = document.getElementById('yt-frame');
+
+    // Initialize theme from localStorage or fall back to OS preference
+    const savedTheme = localStorage.getItem('baretube-theme');
+    const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const isDark = savedTheme ? savedTheme === 'dark' : systemDark;
+
+    function applyTheme(dark) {
+      document.documentElement.classList.toggle('dark', dark);
+      document.documentElement.classList.toggle('light', !dark);
+      darkToggle.checked = dark;
+    }
+
+    applyTheme(isDark);
+
+    darkToggle.addEventListener('change', () => {
+      const dark = darkToggle.checked;
+      applyTheme(dark);
+      localStorage.setItem('baretube-theme', dark ? 'dark' : 'light');
+    });
 
     if (window.location.protocol === 'file:') {
       status.textContent = 'Notice: Running via file://. Serve over http://localhost if videos show Error 153.';
