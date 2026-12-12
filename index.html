@@ -13,8 +13,9 @@
     form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     input[type="text"] { flex: 1; min-width: 240px; max-width: 500px; padding: 4px; }
     .player-wrap { margin-top: 12px; width: 100%; max-width: 960px; aspect-ratio: 16 / 9; }
+    .player-wrap.wide { max-width: 100%; }
     .player-wrap.vertical { max-width: 405px; aspect-ratio: 9 / 16; }
-    iframe { width: 100%; height: 100%; border: 1px solid #888; }
+    .player-wrap iframe { width: 100%; height: 100%; border: 1px solid #888; }
     #history-box { margin-top: 20px; max-width: 960px; }
     #history-list { list-style: none; padding: 0; margin: 8px 0; }
     #history-list li { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
@@ -30,19 +31,27 @@
     <button type="button" id="clear-btn" title="Esc">Clear</button>
     <label><input type="checkbox" id="nocookie-toggle" checked> No-Cookie</label>
     <label title="Alt+L"><input type="checkbox" id="loop-toggle"> Loop</label>
+    <label title="Alt+M"><input type="checkbox" id="mute-toggle"> Mute</label>
     <label title="Alt+S"><input type="checkbox" id="vertical-toggle"> 9:16</label>
+    <label title="Alt+W"><input type="checkbox" id="wide-toggle"> Wide</label>
     <label title="Alt+D"><input type="checkbox" id="dark-toggle"> Dark</label>
+    <label>Speed:
+      <select id="speed-select">
+        <option value="0.5">0.5x</option>
+        <option value="0.75">0.75x</option>
+        <option value="1" selected>1x</option>
+        <option value="1.25">1.25x</option>
+        <option value="1.5">1.5x</option>
+        <option value="1.75">1.75x</option>
+        <option value="2">2x</option>
+      </select>
+    </label>
   </form>
 
   <p id="status"></p>
 
   <div id="player-box" class="player-wrap" hidden>
-    <iframe 
-      id="yt-frame" 
-      referrerpolicy="strict-origin-when-cross-origin"
-      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" 
-      allowfullscreen>
-    </iframe>
+    <div id="yt-player"></div>
   </div>
 
   <div id="history-box" hidden>
@@ -58,19 +67,37 @@
     const clearBtn = document.getElementById('clear-btn');
     const nocookieToggle = document.getElementById('nocookie-toggle');
     const loopToggle = document.getElementById('loop-toggle');
+    const muteToggle = document.getElementById('mute-toggle');
     const verticalToggle = document.getElementById('vertical-toggle');
+    const wideToggle = document.getElementById('wide-toggle');
     const darkToggle = document.getElementById('dark-toggle');
+    const speedSelect = document.getElementById('speed-select');
     const status = document.getElementById('status');
     const playerBox = document.getElementById('player-box');
-    const iframe = document.getElementById('yt-frame');
     const historyBox = document.getElementById('history-box');
     const historyList = document.getElementById('history-list');
     const clearHistoryBtn = document.getElementById('clear-history-btn');
 
     const HISTORY_KEY = 'baretube-history';
     const MAX_HISTORY = 20;
+    let ytPlayer = null;
+    let ytApiReady = false;
+    let pendingLoad = null;
 
-    // Initialize theme from localStorage or fall back to OS preference
+    // Load YouTube IFrame API dynamically
+    const apiScript = document.createElement('script');
+    apiScript.src = ['https://', 'www.', 'youtube', '.com', '/iframe_api'].join('');
+    document.head.appendChild(apiScript);
+
+    window.onYouTubeIframeAPIReady = () => {
+      ytApiReady = true;
+      if (pendingLoad) {
+        renderPlayer(pendingLoad);
+        pendingLoad = null;
+      }
+    };
+
+    // Theme initialization
     const savedTheme = localStorage.getItem('baretube-theme');
     const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
     const isDark = savedTheme ? savedTheme === 'dark' : systemDark;
@@ -128,8 +155,7 @@
     }
 
     function removeFromHistory(videoId) {
-      const updated = getHistory().filter(item => item.id !== videoId);
-      saveHistory(updated);
+      saveHistory(getHistory().filter(item => item.id !== videoId));
     }
     function renderHistory() {
       const items = getHistory();
@@ -225,30 +251,71 @@
       }
     }
 
-    function buildEmbedUrl(parsed) {
-      const protocol = 'https://';
-      const sub = 'www.';
-      const domain = nocookieToggle.checked ? ['youtube', '-nocookie', '.com'].join('') : ['youtube', '.com'].join('');
-      const path = ['', 'embed', parsed.videoId].join('/');
-
-      const embedUrl = new URL(protocol + sub + domain + path);
-      embedUrl.searchParams.set('autoplay', '1');
-      embedUrl.searchParams.set('rel', '0');
-
-      if (parsed.start && parsed.start > 0) {
-        embedUrl.searchParams.set('start', parsed.start);
+    function applyPlayerSettings() {
+      if (!ytPlayer || typeof ytPlayer.setPlaybackRate !== 'function') return;
+      const rate = parseFloat(speedSelect.value);
+      ytPlayer.setPlaybackRate(rate);
+      if (muteToggle.checked) {
+        ytPlayer.mute();
+      } else {
+        ytPlayer.unMute();
       }
+    }
+
+    function renderPlayer(parsed) {
+      if (!ytApiReady) {
+        pendingLoad = parsed;
+        return;
+      }
+
+      if (ytPlayer) {
+        ytPlayer.destroy();
+        ytPlayer = null;
+      }
+
+      playerBox.innerHTML = '<div id="yt-player"></div>';
+      playerBox.hidden = false;
+
+      const host = ['https://', 'www.', nocookieToggle.checked ? 'youtube-nocookie.com' : 'youtube.com'].join('');
+      const playerVars = {
+        autoplay: 1,
+        rel: 0,
+        mute: muteToggle.checked ? 1 : 0
+      };
+
+      if (parsed.start && parsed.start > 0) playerVars.start = parsed.start;
       if (parsed.list) {
-        embedUrl.searchParams.set('list', parsed.list);
+        playerVars.listType = 'playlist';
+        playerVars.list = parsed.list;
       }
       if (loopToggle.checked) {
-        embedUrl.searchParams.set('loop', '1');
-        if (!parsed.list) {
-          embedUrl.searchParams.set('playlist', parsed.videoId);
-        }
+        playerVars.loop = 1;
+        if (!parsed.list) playerVars.playlist = parsed.videoId;
       }
 
-      return embedUrl.toString();
+      ytPlayer = new YT.Player('yt-player', {
+        host: host,
+        videoId: parsed.videoId,
+        playerVars: playerVars,
+        events: {
+          onReady: (e) => {
+            e.target.setPlaybackRate(parseFloat(speedSelect.value));
+            if (muteToggle.checked) e.target.mute();
+          },
+          onStateChange: (e) => {
+            if (e.data === YT.PlayerState.PLAYING) {
+              e.target.setPlaybackRate(parseFloat(speedSelect.value));
+            }
+          }
+        }
+      });
+
+      status.textContent = `Playing: ${parsed.videoId} (${speedSelect.value}x${muteToggle.checked ? ', muted' : ''})`;
+    }
+
+    function updateAspectClasses() {
+      playerBox.classList.toggle('vertical', verticalToggle.checked);
+      playerBox.classList.toggle('wide', wideToggle.checked && !verticalToggle.checked);
     }
 
     function loadFromInput(autoDetectShort = true, recordHistory = true) {
@@ -257,20 +324,19 @@
       if (!parsed) {
         status.textContent = 'Error: Invalid YouTube URL or Video ID.';
         playerBox.hidden = true;
-        iframe.src = '';
+        if (ytPlayer) {
+          ytPlayer.destroy();
+          ytPlayer = null;
+        }
         return;
       }
 
       if (autoDetectShort && parsed.isShort) {
         verticalToggle.checked = true;
       }
-      playerBox.classList.toggle('vertical', verticalToggle.checked);
+      updateAspectClasses();
 
-      const finalUrl = buildEmbedUrl(parsed);
-      status.textContent = `Loaded: ${finalUrl}`;
-      iframe.src = finalUrl;
-      playerBox.hidden = false;
-
+      renderPlayer(parsed);
       window.history.replaceState(null, '', `#v=${parsed.videoId}`);
 
       if (recordHistory) {
@@ -281,10 +347,15 @@
     function clearPlayer() {
       input.value = '';
       status.textContent = '';
-      iframe.src = '';
+      if (ytPlayer) {
+        ytPlayer.destroy();
+        ytPlayer = null;
+      }
+      playerBox.innerHTML = '<div id="yt-player"></div>';
       playerBox.hidden = true;
       verticalToggle.checked = false;
-      playerBox.classList.remove('vertical');
+      wideToggle.checked = false;
+      updateAspectClasses();
       window.history.replaceState(null, '', window.location.pathname);
       input.focus();
     }
@@ -313,10 +384,20 @@
       });
     });
 
-    verticalToggle.addEventListener('change', () => {
-      playerBox.classList.toggle('vertical', verticalToggle.checked);
+    [muteToggle, speedSelect].forEach(el => {
+      el.addEventListener('change', () => {
+        applyPlayerSettings();
+        if (!playerBox.hidden && input.value.trim()) {
+          const parsed = parseYouTubeInput(input.value);
+          if (parsed) {
+            status.textContent = `Playing: ${parsed.videoId} (${speedSelect.value}x${muteToggle.checked ? ', muted' : ''})`;
+          }
+        }
+      });
     });
 
+    verticalToggle.addEventListener('change', updateAspectClasses);
+    wideToggle.addEventListener('change', updateAspectClasses);
     clearBtn.addEventListener('click', clearPlayer);
 
     // Keyboard shortcuts
@@ -345,10 +426,18 @@
           e.preventDefault();
           loopToggle.checked = !loopToggle.checked;
           loopToggle.dispatchEvent(new Event('change'));
+        } else if (key === 'm') {
+          e.preventDefault();
+          muteToggle.checked = !muteToggle.checked;
+          muteToggle.dispatchEvent(new Event('change'));
         } else if (key === 's') {
           e.preventDefault();
           verticalToggle.checked = !verticalToggle.checked;
           verticalToggle.dispatchEvent(new Event('change'));
+        } else if (key === 'w') {
+          e.preventDefault();
+          wideToggle.checked = !wideToggle.checked;
+          wideToggle.dispatchEvent(new Event('change'));
         } else if (key === 'd') {
           e.preventDefault();
           darkToggle.checked = !darkToggle.checked;
